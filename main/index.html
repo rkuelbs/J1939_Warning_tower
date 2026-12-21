@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HPU · Engine monitor</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:24px;max-width:1060px;background:#101a22;color:#f1f6f8;font:16px system-ui;font-variant-numeric:tabular-nums}
+header,nav,.row{display:flex;align-items:center;gap:18px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #39505c;padding-bottom:20px}
+header b{letter-spacing:.12em}a{color:#8bd6ed;text-underline-offset:5px}nav a{color:#c2d1d9;text-decoration:none}nav a[aria-current]{color:#70defd;text-decoration:underline}
+h1{font-size:1.45rem;overflow-wrap:anywhere}small,p,label{color:#b6cbd5}section,article,fieldset{background:#192933;border:1px solid #324956;border-radius:10px;padding:18px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px;margin:14px 0}
+strong{font-size:1.6rem;display:block;margin:.4em 0}#speed{font-size:clamp(48px,10vw,104px);font-weight:650;letter-spacing:-.04em}
+#health{color:#ff9486}#health[data-state=NORMAL]{color:#68e6b6}#health[data-state=CAUTION]{color:#ffd474}
+input,button{font:inherit;padding:10px;border-radius:5px;border:1px solid #647b87;background:#101a22;color:white;max-width:100%}
+input[type=number]{width:100%;margin-top:6px}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}button{cursor:pointer;color:#10222c;background:#8bd6ed;font-weight:650}
+pre{overflow:auto}output{display:block;color:#ffda96;margin:12px 0}small{display:block}fieldset{margin:16px 0}
+</style>
+<header><b>HPU / ENGINE</b><nav><a href="/">Monitor</a><a href="/config">Configuration</a><a href="/diagnostics">Diagnostics</a></nav></header>
+<h1 id="health">Connecting…</h1>
+<p id="info"></p>
+<main id="dash" hidden>
+<section><small>ENGINE SPEED · SPN 190</small><div class="row"><span id="speed">—</span> RPM <b id="engine"></b></div><small id="detail"></small></section>
+<div class="row"><h2>Other signals</h2><label><input type="checkbox" id="us"> °F / psi / US gal/h</label></div>
+<div id="cards" class="grid"></div>
+</main>
+<main id="settings" hidden>
+<p>Hold BUT1 while saving. Only RPM affects alarms. Changes to bitrate and addressing take effect after reset.</p>
+<form id="form"><fieldset><legend>RPM limits</legend><div id="limits" class="grid"></div>
+<p>Enter increasing limits. Running threshold must be at or below low caution. Leave more than twice the hysteresis between caution limits.</p>
+<label><input type="checkbox" name="confirmed"> I confirm the operating range for this installation</label></fieldset>
+<fieldset><legend>Behavior and timing</legend><div class="grid" id="timing"></div></fieldset>
+<fieldset><legend>CAN and Ethernet</legend><div class="grid" id="network"></div></fieldset>
+<div class="row"><button id="save" disabled>Save configuration</button><a href="/api/config" download="hpu.json">Export JSON</a>
+<label>Import <input type="file" accept=".json" id="file"></label></div></form>
+</main>
+<main id="diag" hidden>
+<div class="row"><a href="/api/diagnostics" download="diagnostics.json">Export snapshot</a>
+<button id="test">Test red for 3 seconds</button></div>
+<p>Hold BUT1 in NORMAL after 10 seconds of uptime. Any alarm cancels the test. Relay indications show commands only.</p>
+<pre id="raw"></pre></main>
+<output id="message" role="status"></output>
+<script>
+const el=id=>document.getElementById(id), path=location.pathname, diag=path==='/diagnostics',config=path==='/config';
+document.querySelector('nav a[href="'+path+'"]').setAttribute('aria-current','page');
+el(diag?'diag':config?'settings':'dash').hidden=false;
+const msg=t=>el('message').textContent=t;
+const request=async(url,data)=>{
+ const response=await fetch('/api/'+url,{signal:AbortSignal.timeout(1800),cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
+ if(!response.ok)throw Error(await response.text());
+ return response.json();
+};
+const display=s=>{
+ if(s.value===null)return '—';
+ let v=s.value,u=s.unit;
+ if(el('us').checked){
+ if(u==='°C'){v=v*1.8+32;u='°F'}
+ if(u==='kPa'){v/=6.894757;u='psi'}
+ if(u==='L/h'){v/=3.785412;u='gal/h'}
+ }
+ return v.toFixed(1)+' '+u;
+};
+const poll=async()=>{
+ try{
+ const d=await request(diag?'diagnostics':'status'),rpm=d.signals[0];
+ el('health').dataset.state=d.testing?'TEST':d.health;
+ el('health').textContent=(d.testing?'RED TEST · ':'')+d.health.replaceAll('_',' ')+(d.maintenance?' · MAINTENANCE':'');
+ el('info').textContent='CAN '+d.kbps+' kbps · '+d.fps+' frames/s · ECU '+d.source+' · Up '+Math.floor(d.ms/1000)+' s · Green '+(d.green?'on':'off')+' / Red '+(d.red?'on':'off');
+ if(diag)el('raw').textContent=JSON.stringify(d,null,2);
+ else if(!config){
+ el('speed').textContent=rpm.value===null?'—':rpm.value.toFixed(1);
+ el('engine').textContent=d.engine;
+ el('detail').textContent='RPM '+rpm.quality+' · '+rpm.hz+' Hz · Last valid '+(rpm.validAgeMs<0?'never':rpm.validAgeMs+' ms ago');
+ el('cards').replaceChildren(...d.signals.slice(1).map(s=>{
+ const card=document.createElement('article');
+ for(const [tag,text] of [['small',s.name],['strong',display(s)],['small',s.quality]]){const item=document.createElement(tag);item.textContent=text;card.append(item)}
+ return card;
+ }));
+ }
+ }catch{
+ el('health').dataset.state='OFFLINE';el('health').textContent='TELEMETRY OFFLINE';
+ for(const id of ['info','engine','detail','cards','raw'])el(id).replaceChildren();
+ el('speed').textContent='—';
+ }finally{setTimeout(poll,diag?1000:200)}
+};
+poll();
+el('test').onclick=()=>request('test',{}).then(()=>msg('Red test requested')).catch(msg);
+const fields={
+ limits:[['lowWarning','Low warning',8031],['lowCaution','Low caution',8031],['highCaution','High caution',8031],['highWarning','High warning',8031]],
+ timing:[['runningRpm','Running RPM',8031,1],['hysteresis','Hysteresis (RPM)',4000],['activateMs','Activation (ms)',10000],['recoverMs','Recovery (ms)',30000],['timeoutMs','Timeout (ms)',30000,100],['graceMs','Boot grace (ms)',60000],['stoppedWarning','Warn at zero RPM'],['flash','Flash on caution']],
+ network:[['source','ECU address (decimal)',253],['kbps','Bitrate (250 or 500)',500,250],['dhcp','Use DHCP'],['ipLast','Static 192.168.10.x',254,1]]
+};
+const form=el('form'),keys=['confirmed'];
+for(const [area,list] of Object.entries(fields))for(const [name,title,max,min=0] of list){
+ const label=document.createElement('label'),input=document.createElement('input');
+ label.textContent=title+' ';input.name=name;keys.push(name);
+ if(max)Object.assign(input,{type:'number',min,max,required:true});else input.type='checkbox';
+ label.append(input);el(area).append(label);
+}
+function populate(c){
+ if(c.schema!==1||Object.keys(c).length!==keys.length+1||keys.some(k=>!Number.isInteger(c[k])||(form.elements[k].type==='checkbox'&&![0,1].includes(c[k]))))throw Error('Invalid file');
+ for(const k of keys){const f=form.elements[k];if(f.type==='checkbox')f.checked=!!c[k];else f.value=c[k]}
+ el('save').disabled=false;
+}
+if(config)request('config').then(populate).catch(msg);
+el('file').onchange=async e=>{
+ try{const file=e.target.files[0];if(file.size>2048)throw Error('File too large');populate(JSON.parse(await file.text()));msg('Review before saving.')}catch(error){msg(error)}
+};
+form.onsubmit=async e=>{
+ e.preventDefault();const c={schema:1};
+ for(const k of keys){const f=form.elements[k];c[k]=Number(f.type==='checkbox'?f.checked:f.value)}
+ const {lowWarning:a,lowCaution:b,highCaution:h,highWarning:w}=c;
+ if(![250,500].includes(c.kbps)||((c.confirmed||a||b||h||w)&&!(a>0&&a<b&&b+2*c.hysteresis<h&&h<w&&c.runningRpm<=b)))return msg('Check limits, hysteresis, running RPM and bitrate.');
+ if(!confirm('Save these settings? Check network access before resetting.'))return;
+ try{await request('config',c);msg('Saved. Reset to apply bitrate or network changes.')}catch(error){msg(error)}
+};
+</script>
+</html>

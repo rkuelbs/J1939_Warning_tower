@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "confirmed": 0,
+  "source": 0,
+  "kbps": 250,
+  "lowWarning": 1400,
+  "lowCaution": 1600,
+  "highCaution": 2000,
+  "highWarning": 2200,
+  "hysteresis": 25,
+  "activateMs": 300,
+  "recoverMs": 1000,
+  "timeoutMs": 1000,
+  "runningRpm": 500,
+  "graceMs": 3000,
+  "stoppedWarning": 1,
+  "flash": 0,
+  "dhcp": 0,
+  "ipLast": 100
+}
