@@ -13,11 +13,15 @@
 #include <cstring>
 namespace hpu {
 static Snapshot state;
+// Publish readings together with the decisions made from them at 50 Hz.
+static Bus incoming;
 static SemaphoreHandle_t mutex;
 static QueueHandle_t frames;
 static twai_node_handle_t node;
 static std::atomic<unsigned> dropped{0};
 static nvs_handle_t store;
+// Only startup and the serialized HTTP writer touch this cache.
+static char stored[configCapacity];
 static Monitor monitor;
 static bool fault = false;
 static Time testEnd = 0, sourceChanged = -1;
@@ -26,9 +30,9 @@ struct Lock {
   Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
   ~Lock() { xSemaphoreGive(mutex); }
 };
-Snapshot snapshot() {
+void snapshot(Snapshot &out) {
   Lock lock;
-  return state;
+  out = state;
 }
 static bool held() { return gpio_get_level(board::button) == 0; }
 bool testRed() {
@@ -40,24 +44,22 @@ bool testRed() {
   return true;
 }
 bool save(const Config &config) {
-  char json[512], previous[512];
+  static char json[configCapacity];
   if (!store || !encode(config, json, sizeof json) || !held())
     return false;
-  {
-    Lock lock;
-    if (state.storage && encode(state.config, previous, sizeof previous) &&
-        !strcmp(json, previous))
-      return true;
-  }
+  if (!strcmp(json, stored))
+    return true;
   // The HTTP task is the sole writer. Never hold the state mutex across flash
   // I/O.
   if (nvs_set_str(store, "limits", json) != ESP_OK ||
       nvs_commit(store) != ESP_OK)
     return false;
+  strcpy(stored, json);
   Lock lock;
   if (config.source != state.config.source) {
     sourceChanged = now();
-    state.bus = Bus{};
+    incoming = Bus{};
+    state.bus = incoming;
   }
   state.config = config;
   state.storage = true;
@@ -71,16 +73,17 @@ static void load() {
     fault = true;
     return;
   }
-  char json[512];
-  size_t size = sizeof json;
-  auto result = nvs_get_str(store, "limits", json, &size);
+  size_t size = sizeof stored;
+  auto result = nvs_get_str(store, "limits", stored, &size);
   if (result == ESP_OK && size > 0)
-    state.storage = parse({json, size - 1}, state.config);
+    state.storage = parse({stored, size - 1}, state.config, true);
   else if (result != ESP_ERR_NVS_NOT_FOUND &&
            result != ESP_ERR_NVS_INVALID_LENGTH)
     fault = true;
-  if (!state.storage)
+  if (!state.storage) {
+    stored[0] = 0;
     ESP_LOGW("HPU", "Missing or incompatible settings. Commissioning required");
+  }
 }
 static bool received(twai_node_handle_t handle,
                      const twai_rx_done_event_data_t *, void *) {
@@ -107,7 +110,7 @@ static void receiver(void *) {
     if (xQueueReceive(frames, &f, portMAX_DELAY)) {
       Lock lock;
       if (f.ms > sourceChanged)
-        state.bus.receive(f, state.config.source);
+        incoming.receive(f, state.config.source);
     }
   }
 }
@@ -150,7 +153,7 @@ static void evaluate(void *) {
     {
       Lock lock;
       auto t = state.now = now();
-      auto &b = state.bus;
+      auto &b = incoming;
       if (source != state.config.source) {
         source = state.config.source;
         total = 0;
@@ -178,7 +181,7 @@ static void evaluate(void *) {
         log = true;
         rpm = b.readings[0].value;
       }
-      auto next = monitor.update(state.config, b.readings[0], t, fault);
+      auto next = monitor.update(state.config, b, t, fault);
       if (next.health != state.output.health || !state.transitions) {
         state.events[state.transitions++ % std::size(state.events)] = {
             t, next.health};
@@ -190,6 +193,7 @@ static void evaluate(void *) {
         next.green = false;
         next.red = true;
       }
+      state.bus = b;
       state.output = next;
       outputs(next.green, next.red);
       log = log && next.quality == Quality::Valid;
@@ -221,11 +225,12 @@ extern "C" void app_main() {
   mutex = xSemaphoreCreateMutex();
   ESP_ERROR_CHECK(mutex ? ESP_OK : ESP_ERR_NO_MEM);
   load();
-  Config boot = state.config;
+  static Config boot;
+  boot = state.config;
   if (held()) {
     boot.dhcp = 0;
-    boot.ipLast = 100;
-    ESP_LOGW("HPU", "BUT1 network recovery 192.168.10.100");
+    boot.ipLast = defaultHost;
+    ESP_LOGW("HPU", "BUT1 network recovery 10.68.10.200");
   }
   if (listen(boot.kbps)) {
     state.kbps = boot.kbps;

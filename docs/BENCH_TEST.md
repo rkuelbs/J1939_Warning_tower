@@ -59,3 +59,30 @@ Never enable a normal CAN mode on the monitor to work around missing ACKs.
    unplug/reconnect and continued serial and lamp response. With lamp supply
    intact remove board power and verify red. With all power removed expect dark.
    Record results, queue drops and error counts. Restore approved settings.
+
+## Milestone 2 simultaneous alarms
+
+Use the new [bench configuration](bench.json) at http://10.68.10.200/ on an
+isolated network and explicitly confirm only for testing. The example requires
+coolant and running-only oil pressure from the selected ECU. **These are invented
+test limits with no approval for engine service.** Use the manual commands
+below or run the automatic scenario. Hold each input at least four seconds.
+Each sensor profile keeps RPM at 1800 and returns unspecified inputs to the
+simulator defaults. Enter 1800 between tests to verify recovery.
+
+| Command | Expected indications |
+|---|---|
+| hot | Coolant 95 °C, high caution, red |
+| low-oil | Oil 120 kPa, low warning, solid red |
+| both | Both descriptions visible, overall warning wins |
+| no-oil | Oil stale after 2000 ms, communication fault |
+| no-coolant | Coolant stale after 3500 ms, communication fault |
+| oil-error | Oil error immediately, communication fault |
+
+Restart the simulator with --oil 0. At zero RPM verify that oil shows
+running only and stopped RPM drives the warning. At 1800 expect low oil
+warning. On the isolated bench, clear Required for coolant while keeping
+Monitor enabled. Repeat no-coolant with normal oil pressure. Expect stale
+coolant, no coolant alarm and normal overall status. Verify the settings
+survive reset and compare a fresh export with the saved configuration.
+Restore factory settings or the reviewed installation export before service.

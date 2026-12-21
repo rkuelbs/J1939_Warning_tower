@@ -16,7 +16,7 @@ static esp_netif_t *interface;
 extern const char page[] asm("_binary_index_html_start");
 // HTTPD invokes handlers serially. Keep the response buffer off its stack.
 struct Json {
-  char data[8192];
+  char data[10240];
   size_t used;
   bool failed;
   void add(const char *fmt, ...) __attribute__((format(printf, 2, 3))) {
@@ -51,7 +51,9 @@ static void report(Json &j, const Snapshot &s, bool diagnostics) {
   for (size_t i = 0; i < std::size(parameters); ++i) {
     const auto &r = b.readings[i];
     auto p = parameters[i];
-    auto quality = r.at(s.now, i ? p.timeoutMs : s.config.timeoutMs);
+    const auto rule = s.config.rule(i);
+    auto quality = r.at(s.now, rule.timeoutMs);
+    const auto &result = o.results[i];
     j.add("%s{\"name\":\"%s\",\"unit\":\"%s\",\"spn\":%u,\"quality\":\"%s\","
           "\"value\":",
           i ? "," : "", p.name, p.unit, p.spn, qualities[int(quality)]);
@@ -59,7 +61,10 @@ static void report(Json &j, const Snapshot &s, bool diagnostics) {
       j.add("%.5f", r.value);
     else
       j.add("null");
-    j.add(",\"raw\":");
+    j.add(",\"monitor\":%d,\"required\":%d,\"alarm\":\"%s\",\"reason\":\"%s\","
+          "\"raw\":",
+          rule.enabled, rule.required, states[int(result.health)],
+          reasons[int(result.reason)]);
     if (r.received < 0 || r.quality == Quality::Malformed)
       j.add("null");
     else
@@ -108,7 +113,23 @@ static esp_err_t handle(httpd_req_t *r) {
   if (strncmp(r->uri, "/api/", 5))
     return httpd_resp_sendstr(r, page);
   httpd_resp_set_type(r, "application/json");
-  char json[512];
+  static char json[configCapacity];
+  static Snapshot s;
+  static Json j;
+  j.used = 0;
+  j.failed = false;
+  if (!strcmp(r->uri, "/api/parameters")) {
+    j.add("[");
+    for (size_t i = 1; i < signalCount; ++i) {
+      const auto &p = parameters[i];
+      j.add("%s{\"spn\":%u,\"name\":\"%s\",\"unit\":\"%s\",\"min\":%.5f,"
+            "\"max\":%.5f,\"timeoutMs\":%d}",
+            i == 1 ? "" : ",", p.spn, p.name, p.unit, p.offset, p.maximum(),
+            p.timeoutMs);
+    }
+    j.add("]");
+    return j.failed ? ESP_FAIL : httpd_resp_send(r, j.data, j.used);
+  }
   if (r->method == HTTP_POST) {
     char type[32];
     if (httpd_req_get_hdr_value_str(r, "Content-Type", type, sizeof type) !=
@@ -123,7 +144,8 @@ static esp_err_t handle(httpd_req_t *r) {
         return ESP_FAIL;
       n += got;
     }
-    if (!snapshot().maintenance)
+    snapshot(s);
+    if (!s.maintenance)
       return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "Hold BUT1");
     if (!strcmp(r->uri, "/api/test")) {
       if (std::string_view(json, n) != "{}" || !testRed())
@@ -140,15 +162,13 @@ static esp_err_t handle(httpd_req_t *r) {
     }
     return httpd_resp_sendstr(r, "{\"ok\":true}");
   }
-  auto s = snapshot();
+  snapshot(s);
   if (!strcmp(r->uri, "/api/config")) {
     if (!encode(s.config, json, sizeof json))
       return ESP_FAIL;
     return httpd_resp_sendstr(r, json);
   }
-  static Json j;
-  j.used = 0;
-  j.failed = false;
+
   report(j, s, !strcmp(r->uri, "/api/diagnostics"));
   if (j.failed)
     return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR,
@@ -166,7 +186,7 @@ esp_err_t startNetwork(const Config &boot) {
   if (!boot.dhcp) {
     CHECK(esp_netif_dhcpc_stop(interface));
     esp_netif_ip_info_t ip{};
-    IP4_ADDR(&ip.ip, 192, 168, 10, boot.ipLast);
+    IP4_ADDR(&ip.ip, 10, 68, 10, boot.ipLast);
     IP4_ADDR(&ip.netmask, 255, 255, 255, 0);
     CHECK(esp_netif_set_ip_info(interface, &ip));
   }
@@ -192,13 +212,15 @@ esp_err_t startNetwork(const Config &boot) {
   CHECK(esp_netif_attach(interface, glue));
   CHECK(esp_eth_start(eth));
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-  cfg.stack_size = 10240;
+  cfg.stack_size = 12288;
+  cfg.max_uri_handlers = 9;
   cfg.lru_purge_enable = true;
   cfg.recv_wait_timeout = 2;
   httpd_handle_t server;
   CHECK(httpd_start(&server, &cfg));
-  for (auto path : {"/", "/config", "/diagnostics", "/api/config",
-                    "/api/status", "/api/diagnostics", "/api/test"}) {
+  for (auto path :
+       {"/", "/config", "/diagnostics", "/api/config", "/api/status",
+        "/api/parameters", "/api/diagnostics", "/api/test"}) {
     httpd_uri_t route{};
     route.uri = path;
     route.handler = handle;

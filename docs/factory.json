@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "confirmed": 0,
   "source": 0,
   "kbps": 250,
@@ -16,5 +16,21 @@
   "stoppedWarning": 1,
   "flash": 0,
   "dhcp": 0,
-  "ipLast": 100
+  "ipLast": 200,
+  "rules": [
+    [110, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3],
+    [100, 0, 0, 0, null, null, null, null, 0, 300, 1000, 2000, 3, 3],
+    [175, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3],
+    [174, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3],
+    [92, 0, 0, 0, null, null, null, null, 0, 300, 1000, 1000, 3, 3],
+    [513, 0, 0, 0, null, null, null, null, 0, 300, 1000, 1000, 3, 3],
+    [168, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3],
+    [105, 0, 0, 0, null, null, null, null, 0, 300, 1000, 2000, 3, 3],
+    [102, 0, 0, 0, null, null, null, null, 0, 300, 1000, 2000, 3, 3],
+    [183, 0, 0, 0, null, null, null, null, 0, 300, 1000, 1000, 3, 3],
+    [247, 0, 0, 0, null, null, null, null, 0, 300, 1000, 30000, 3, 3],
+    [96, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3],
+    [111, 0, 0, 0, null, null, null, null, 0, 300, 1000, 2000, 3, 3],
+    [1761, 0, 0, 0, null, null, null, null, 0, 300, 1000, 3500, 3, 3]
+  ]
 }

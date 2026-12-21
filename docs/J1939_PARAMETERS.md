@@ -1,6 +1,6 @@
 # Passive J1939 decoding
 
-[Parameter registry](../main/monitor.hpp) is the authoritative implementation
+[Parameter registry](../main/parameters.hpp) is the authoritative implementation
 table. Cross-checked each row against the matching SPN in
 [TruckDevil spn_list](https://github.com/LittleBlondeDevil/TruckDevil/blob/0bef98bb9513f85863437c2408b05ea20943dd9d/truckdevil/resources/json_files/spn_list.json)
 and its [PGN list](https://github.com/LittleBlondeDevil/TruckDevil/blob/0bef98bb9513f85863437c2408b05ea20943dd9d/truckdevil/resources/json_files/pgn_list.json).
@@ -22,8 +22,8 @@ the supplied EEC1 specification. No engine capture has been verified.
 |65110|1761 DEF level|1 s|
 
 The registry gives zero-based byte position and width (multiply by eight for
-bits), scale, offset, canonical unit and timeout in ms. RPM uses the configured
-timeout. Rates can differ by ECU. Decode unsigned little endian, multiply by
+bits), scale, offset, canonical unit and timeout in ms. Each signal uses its configured
+timeout. Registry values seed the factory defaults. Rates can differ by ECU. Decode unsigned little endian, multiply by
 scale and add offset. Most significant byte 00–FA is data, FB–FD reserved
 (including parameter-specific indications treated as unusable), FE error and
 FF unavailable. For example 40 38 yields 14400 counts or 1800 RPM. Zero counts

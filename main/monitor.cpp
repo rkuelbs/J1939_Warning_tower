@@ -1,4 +1,5 @@
 #include "monitor.hpp"
+#include <cmath>
 namespace hpu {
 Identifier split(uint32_t id) {
   unsigned pf = (id >> 16) & 255, ps = (id >> 8) & 255;
@@ -60,58 +61,99 @@ void Bus::receive(const Frame &f, int source) {
     }
   }
 }
-Health Alarm::evaluate(double rpm, const Config &c, Time now) {
-  Health target = Health::Normal;
-  if (rpm == 0)
-    target = c.stoppedWarning ? Health::Warning : Health::Normal;
-  else {
-    int warningBand = active == Health::Warning ? c.hysteresis : 0;
-    int cautionBand = active != Health::Normal ? c.hysteresis : 0;
-    if (rpm <= c.lowWarning + warningBand || rpm >= c.highWarning - warningBand)
-      target = Health::Warning;
-    else if (rpm <= c.lowCaution + cautionBand ||
-             rpm >= c.highCaution - cautionBand)
-      target = Health::Caution;
-  }
-  if (target != pending) {
-    pending = target;
+void Threshold::update(bool tripped, const Rule &r, Time now) {
+  if (pending != tripped) {
+    pending = tripped;
     since = now;
   }
-  if (now - since >= (target > active ? c.activateMs : c.recoverMs))
-    active = target;
-  return active;
+  if (now - since >= (pending ? r.activateMs : r.recoverMs))
+    active = pending;
 }
-Output Monitor::update(const Config &c, const Reading &r, Time now,
-                       bool fault) {
+Result Alarm::evaluate(double value, const Rule &r, Time now, bool stopped,
+                       bool warnStopped) {
+  // Each boundary has its own latch and timers. Escalation cannot reset
+  // an already pending caution, nor can a low alarm bias a high limit.
+  stop.update(stopped && warnStopped, r, now);
+  bool pending = stop.pending;
+  for (int j = 0; j < 4; ++j) {
+    auto &t = limits[j];
+    if (!r.use[j]) {
+      t = {};
+      continue;
+    }
+    // Compare at the registry's finest decimal precision. For instance,
+    // 243 * 0.05 V can otherwise fall just above a 12.15 V low limit.
+    const auto fixed = [](double n) { return std::llround(n * 100000); };
+    auto band = t.active ? fixed(r.hysteresis) : 0;
+    auto delta = fixed(value) - fixed(r.limit[j]);
+    bool crossed = j < 2 ? delta <= band : delta >= -band;
+    t.update(!stopped && crossed, r, now);
+    pending |= t.pending;
+  }
+  if (!acquired && pending && !stop.active && !limits[0].active &&
+      !limits[1].active && !limits[2].active && !limits[3].active)
+    return {Health::Initializing, Reason::Pending};
+  acquired = true;
+  if (stop.active)
+    return {Health::Warning, Reason::Stopped};
+  for (int j : {0, 3, 1, 2})
+    if (limits[j].active)
+      return {j == 0 || j == 3 ? Health::Warning : Health::Caution,
+              Reason(int(Reason::LowWarning) + j)};
+  return {Health::Normal, pending ? Reason::Pending : Reason::None};
+}
+Output Monitor::update(const Config &c, const Bus &bus, Time now, bool fault) {
   Output o;
-  o.quality = r.at(now, c.timeoutMs);
+  const auto &rpm = bus.readings[0];
+  o.quality = rpm.at(now, c.timeoutMs);
   if (o.quality == Quality::Valid)
-    o.engine = r.value == 0             ? Engine::Stopped
-               : r.value < c.runningRpm ? Engine::Starting
-                                        : Engine::Running;
-  if (fault)
-    o.health = Health::Internal;
-  else if (!c.confirmed)
-    o.health = Health::Unconfigured;
-  else if (now < c.graceMs)
-    o.health = Health::Initializing;
-  else if (o.quality != Quality::Valid)
-    o.health = Health::Communication;
-  else {
-    o.health = alarm.evaluate(r.value, c, now);
-    // Never light green on first acquisition of an out-of-range value.
-    if (!acquired && o.health == Health::Normal &&
-        alarm.pending != Health::Normal)
-      o.health = Health::Initializing;
-    else
-      acquired = true;
-    o.green = o.health == Health::Normal;
-    o.red = !o.green &&
-            !(o.health == Health::Caution && c.flash && (now / 2000) % 2);
+    o.engine = rpm.value == 0             ? Engine::Stopped
+               : rpm.value < c.runningRpm ? Engine::Starting
+                                          : Engine::Running;
+  if (fault || !c.confirmed || now < c.graceMs) {
+    o.health = fault          ? Health::Internal
+               : !c.confirmed ? Health::Unconfigured
+                              : Health::Initializing;
+    for (auto &a : alarms)
+      a = {};
     return o;
   }
-  acquired = false;
-  alarm = {};
+  o.health = Health::Normal;
+  bool initializing = false;
+  for (size_t i = 0; i < signalCount; ++i) {
+    auto rule = c.rule(i);
+    auto &a = alarms[i];
+    auto &result = o.results[i];
+    auto &reading = bus.readings[i];
+    auto quality = reading.at(now, rule.timeoutMs);
+    if (!rule.enabled || (rule.runningOnly && o.engine != Engine::Running)) {
+      a = {};
+      result.reason = rule.enabled ? Reason::Paused : Reason::Disabled;
+    } else if (quality != Quality::Valid) {
+      a = {};
+      bool late = quality == Quality::Never || quality == Quality::Stale;
+      result.reason = late ? Reason::Timeout : Reason::Invalid;
+      if (rule.required) {
+        auto severity = late ? rule.timeoutSeverity : rule.invalidSeverity;
+        result.health = severity == Severity::Communication
+                            ? Health::Communication
+                        : severity == Severity::Warning ? Health::Warning
+                                                        : Health::Caution;
+      }
+    } else {
+      result = a.evaluate(reading.value, rule, now, i == 0 && rpm.value == 0,
+                          c.stoppedWarning);
+    }
+    if (result.health == Health::Initializing)
+      initializing = true;
+    else if (result.health > o.health)
+      o.health = result.health;
+  }
+  if (initializing && o.health == Health::Normal)
+    o.health = Health::Initializing;
+  o.green = o.health == Health::Normal;
+  o.red =
+      !o.green && !(o.health == Health::Caution && c.flash && (now / 2000) % 2);
   return o;
 }
 } // namespace hpu

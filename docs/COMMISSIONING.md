@@ -25,8 +25,11 @@ follow site isolation procedures. Do not provoke real engine faults.
    for the slowest expected update. Check error and drop counters. Missing
    broadcasts stay unavailable. No request frames will be sent.
 5. Enter site-approved RPM thresholds, debounce, hysteresis, grace and stopped
-   policy. Confirm, save, export and verify. Other signals are display-only in
-   this release. Test alarm paths with simulation or temporary approved test
+   policy. Enable additional limits only for verified signals with approved
+   ranges. Record canonical units, individual enable and required flags,
+   running-only policy, timeout and severity settings. Verify engine-state
+   gating and the highest severity with concurrent inputs. Confirm, save,
+   export and verify. Test alarm paths with simulation or temporary approved test
    thresholds, then restore the signed values. With authorization isolate only
    the monitor stub to test timeout. Do not disturb trunk termination.
 6. Disconnect Ethernet and verify monitoring, reconnect, power-cycle under
@@ -52,7 +55,7 @@ Software checks alone cannot certify absence of emissions.
 | Firmware version, Git revision and IDF | |
 | Termination, bitrate, source, PGNs and rates | |
 | Stopped, idle and normal comparisons | |
-| IP mode, address, mask, gateway | |
+| IP mode, address, mask, gateway (factory 10.68.10.200/24) | |
 | Required signals, approved limits and authorization | |
 | Timing, stopped behavior and lamp mode | |
 | Test results, RF evidence, deviations and disposition | |

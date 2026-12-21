@@ -17,7 +17,7 @@ struct Snapshot {
   Event events[12]{};
   unsigned transitions = 0;
 };
-Snapshot snapshot();
+void snapshot(Snapshot &);
 bool save(const Config &);
 bool testRed();
 esp_err_t startNetwork(const Config &);

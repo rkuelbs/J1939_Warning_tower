@@ -57,7 +57,7 @@
 2. Use **Flash your project** via UART followed by **Monitor device**, or
    `idf.py -p COM5 flash monitor`. Ordinary flashing preserves NVS with this
    unchanged partition layout. Boot output is 115200 baud. Exit with Ctrl+].
-3. Expect the IDF boot banner and project hpu version 0.1.0. On erased NVS
+3. Expect the IDF boot banner and project hpu version 0.2.0. On erased NVS
    look for "Missing or incompatible settings" and "CAN listen-only 250 kbps
    TX detached. Wi-Fi / BT off". Check the build revision in diagnostics. With
    no limits expect UNCONFIGURED, green off, both coils released, red lit only
@@ -73,24 +73,29 @@
 
 1. Use a direct Ethernet cable or isolated switch. Record the laptop's original
    adapter settings. In Windows run ncpa.cpl, open Ethernet properties, select
-   TCP/IPv4 properties, set 192.168.10.10 and 255.255.255.0, leave gateway and
+   TCP/IPv4 properties, set 10.68.10.10 and 255.255.255.0, leave gateway and
    DNS empty. Avoid conflicting routes and duplicate IPs. Check link LEDs.
-2. Open http://192.168.10.100/ then /diagnostics. Check IP, board profile,
+2. Open http://10.68.10.200/ then /diagnostics. Check IP, board profile,
    reset reason, listen-only status, version and raw counts. Without data the
    speed should be a dash. HTTP is unencrypted. Use only a trusted isolated wire.
 3. Open Configuration. Export JSON before edits. Enter the ECU address in
    decimal, speed limits, timing and running threshold. Use docs/bench.json
-   only on the isolated bench. Review values, explicitly check the confirmation
+   only on the isolated bench. Expand each additional measurement under Signal
+   alarms. Enter limits in the stated units. Blank fields disable individual
+   limits. Check Monitor for limit checks and Required to also alarm on missing
+   or invalid data. Choose Only when running for checks such as oil pressure
+   that should pause while stopped or starting. Review the timeout and both
+   failure severities. Review values, explicitly check the confirmation
    box when appropriate, hold BUT1 through Save configuration and the browser
    confirmation, then release it after success. Anyone on the wire can write
    while the button is held. Re-read /api/config and compare after RST1.
-4. Change the last octet to a free address on 192.168.10.0/24 or choose DHCP
+4. Change the last octet to a free address on 10.68.10.0/24 or choose DHCP
    on a network with a server. Save, release BUT1, reset under controlled
    conditions and reconnect at the new address or find the lease by MAC.
    CAN bitrate also changes at reset. Limits and source change live.
 5. For a lost address, isolate the device, restore the laptop settings from
    step 1 for direct access, hold BUT1 through reset until the recovery log,
-   release and visit 192.168.10.100. This temporarily overrides the network.
+   release and visit 10.68.10.200. This temporarily overrides the network.
    Save corrected settings and reboot without holding the button. Restore the
    laptop's original network settings when finished.
 
@@ -102,8 +107,17 @@ review, save with BUT1 and restart. This clears commissioning. For replacement,
 flash a clean isolated board, import the reviewed known-good JSON, verify its
 confirmation and IP, then save and reset. Keep duplicate IPs isolated. For
 upgrades back up first, compare schema and partition layout, build and flash
-without erase. Schema 1 is accepted. Other schemas require reviewed conversion
-and recommissioning. For a full wipe repeat the erase and initial procedure.
+without erase.
+
+**Upgrading from Milestone 1.** Export the old configuration first. The
+firmware accepts schema 1 from NVS and maps the old default host 100 to
+10.68.10.200. A custom host number such as 42 becomes 10.68.10.42. DHCP
+remains DHCP. Check the new subnet for conflicts before reconnecting. Existing
+RPM commissioning and thresholds carry over. All additional rules start off.
+Check the dashboard and explicitly save to persist schema 2. Importing an old
+JSON file also disables additional rules. A schema 2 selection of host 100
+is preserved. Older firmware cannot read schema 2, so a rollback requires
+restoring the old export and verifying commissioning. For a full wipe repeat the erase and initial procedure.
 Repeat bench and installed checks on every replacement before service.
 
 - [ ] Revision, supply, cable and COM port checked

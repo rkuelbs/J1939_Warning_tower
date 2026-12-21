@@ -10,6 +10,14 @@ import can
 def messages(command, source, coolant, oil):
     if command == "loss":
         return
+    # These profiles hold EEC1 at 1800 RPM while other PGNs change.
+    profile = command
+    if profile in {"hot", "low-oil", "both", "no-oil", "no-coolant", "oil-error"}:
+        command = "1800"
+        if profile in {"hot", "both"}:
+            coolant = 95
+        if profile in {"low-oil", "both"}:
+            oil = 120
     values = {"na": 0xFFFF, "error": 0xFE00, "reserved": 0xFB00}
     if command != "no-rpm":
         if command in values:
@@ -24,6 +32,10 @@ def messages(command, source, coolant, oil):
         yield can.Message(arbitration_id=0x0CF00400 | source, data=data,
                           is_extended_id=True)
     for pgn, index, value in [(65262, 0, coolant + 40), (65263, 3, round(oil / 4))]:
+        if (profile == "no-oil" and pgn == 65263) or (profile == "no-coolant" and pgn == 65262):
+            continue
+        if profile == "oil-error" and pgn == 65263:
+            value = 254
         data = bytearray([255] * 8)
         data[index] = value
         yield can.Message(arbitration_id=0x18000000 | (pgn << 8) | source,
@@ -56,10 +68,10 @@ def main():
         parser.error("Source or measurement outside range")
     channel = args.channel or {"pcan": "PCAN_USBBUS1", "socketcan": "can0", "virtual": "test"}[args.interface]
     commands = queue.Queue(4)
-    sequence = "0 200 600 1800 1500 1300 1800 0 2300 na error reserved no-rpm loss 1800".split()
+    sequence = "0 200 600 1800 1500 1300 1800 0 2300 1800 hot low-oil both no-oil no-coolant oil-error 1800 na error reserved no-rpm loss 1800".split()
     print("Isolated bench:", args.interface, channel, flush=True)
     if not args.scenario:
-        print("Enter RPM, na, error, reserved, no-rpm, loss or quit")
+        print("Enter RPM, hot, low-oil, both, no-oil, no-coolant, oil-error, na, error, reserved, no-rpm, loss or quit")
         threading.Thread(target=keyboard, args=(commands,), daemon=True).start()
     current = args.rpm
     with can.Bus(interface=args.interface, channel=channel, bitrate=args.kbps * 1000) as bus:
